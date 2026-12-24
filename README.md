@@ -12,6 +12,8 @@ python3 -m http.server 8000
 
 Open [http://localhost:8000](http://localhost:8000). No build, install, login or token is needed. Use **Try sample data** to explore all six statuses without contacting GitHub.
 
+PR Ping follows your device theme until you use the sun or moon button in the header to save a light or dark preference in this browser.
+
 ## Report an update
 
 1. Enter your GitHub username. The date starts 90 days ago. Leave repositories blank for all repos or enter names like `org/docs, org/app`.

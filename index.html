@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.github.com; form-action 'none'; base-uri 'none'">
   <title>PR Ping · SWoC</title>
+  <script src="./theme.js"></script>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -24,6 +25,15 @@
       <button id="sample">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"/></svg>
         Try sample data
+      </button>
+      <button type="button" id="theme" aria-label="Switch theme">
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
+        </svg>
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+        </svg>
       </button>
     </div>
   </header>
@@ -50,14 +60,6 @@
       <section>
         <h2>Ready to report <span class="count" id="readyCount">0</span></h2>
         <div id="empty">
-          <svg class="plane" viewBox="0 0 200 100" aria-hidden="true">
-            <ellipse cx="102" cy="51" rx="72" ry="40" fill="var(--tint)" stroke="none"/>
-            <path d="M9 74C50 97 89 52 58 55S66 104 109 60" stroke-dasharray="4 5"/>
-            <path d="M86 39 157 13 132 74 115 56 104 68 105 48Z" fill="var(--surface)"/>
-            <path d="m105 48 52-35-42 43-11 12Z" fill="#b6afff"/>
-            <path d="m115 56 42-43-25 61Z" fill="#8275f8"/>
-            <path d="M61 20v12m-6-6h12m95 34v10m-5-5h10M39 44v6m-3-3h6"/>
-          </svg>
           <strong id="emptyTitle">Check your pull requests</strong>
           <p id="emptyHint">Approved and merged PRs will appear here.</p>
         </div>
@@ -68,7 +70,7 @@
         <textarea id="message" placeholder="Your SWoC update will appear here. You can edit it before copying." disabled></textarea>
         <div class="actions">
           <span role="status" id="feedback"></span>
-          <button class="primary" id="copy" disabled>
+          <button id="copy" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5q0-2-2-2H5q-2 0-2 2v8q0 2 2 2"/></svg>
             Copy
           </button>
