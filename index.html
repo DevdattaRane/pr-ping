@@ -22,10 +22,6 @@
         PR Ping
       </h1>
       <span class="subtitle">Social Winter of Code</span>
-      <button id="sample">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"/></svg>
-        Try sample data
-      </button>
       <button type="button" id="theme" aria-label="Switch theme">
         <svg class="moon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
@@ -42,46 +38,77 @@
       <label>GitHub username
         <input id="username" placeholder="@username" required autocomplete="off" spellcheck="false" autocapitalize="none">
       </label>
-      <label>Created since
-        <input id="since" type="date" required>
-      </label>
-      <label>Repositories <span>(optional)</span>
-        <input id="repos" placeholder="owner/repo, owner/repo" spellcheck="false" autocapitalize="none">
-      </label>
       <button class="primary" id="check" type="submit">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
         Check PRs
       </button>
+      <details id="filters">
+        <summary>Filters<span id="filterSummary"></span></summary>
+        <div class="fields">
+          <label>Created since
+            <input id="since" type="date" required>
+          </label>
+          <label>Repositories <span>(optional)</span>
+            <input id="repos" placeholder="owner/repo, owner/repo" spellcheck="false" autocapitalize="none">
+          </label>
+        </div>
+      </details>
     </form>
     <div id="storage" role="status"></div>
-    <div id="notice" role="status" aria-live="polite"></div>
+    <div id="notice" role="status" aria-live="polite" tabindex="-1"></div>
     <div id="error" role="alert" aria-live="assertive"></div>
-    <div class="columns">
-      <section>
-        <h2>Ready to report <span class="count" id="readyCount">0</span></h2>
-        <div id="empty">
-          <strong id="emptyTitle">Check your pull requests</strong>
-          <p id="emptyHint">Approved and merged PRs will appear here.</p>
+    <section id="welcome">
+      <p>Choose approved or merged pull requests, copy an update for your SWoC organizer, and track what you’ve reported.</p>
+      <button id="sample">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"/></svg>
+        Try sample data
+      </button>
+    </section>
+    <div id="feedback" role="status"></div>
+    <div id="results" class="columns" hidden>
+      <section id="readyBox">
+        <div class="listHead">
+          <h2>Ready to report <span class="count" id="readyCount">0</span></h2>
+          <label class="pick">Select all <input id="selectAll" type="checkbox"></label>
         </div>
         <div id="ready"></div>
       </section>
-      <section class="composer">
-        <h2><label for="message">Message to organizers</label></h2>
-        <textarea id="message" placeholder="Your SWoC update will appear here. You can edit it before copying." disabled></textarea>
-        <div class="actions">
-          <span role="status" id="feedback"></span>
-          <button id="copy" disabled>
+      <section id="empty" hidden>
+        <strong id="emptyTitle" tabindex="-1"></strong>
+        <p id="emptyHint"></p>
+      </section>
+      <section class="composer" id="composer">
+        <div class="listHead">
+          <h2><label for="message">Message to organizers</label></h2>
+          <span id="selectedCount" role="status">0 selected</span>
+        </div>
+        <label class="name">To
+          <input id="organizer" aria-label="Organizer name" placeholder="Organizer name (optional)" maxlength="50" autocomplete="off">
+        </label>
+        <textarea id="message" rows="8" placeholder="Select PRs to generate an update, or write your own message."></textarea>
+        <div id="mismatch" hidden>
+          <span id="warning" role="status"></span>
+          <button id="resetMessage">Reset message</button>
+        </div>
+        <div class="actions" id="actions">
+          <button id="mark" disabled>Mark 0 as reported</button>
+          <button class="primary" id="copy" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5q0-2-2-2H5q-2 0-2 2v8q0 2 2 2"/></svg>
-            Copy
+            <svg class="checkmark" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+            <span id="copyLabel">Copy message</span>
           </button>
         </div>
+        <div id="messageStatus" role="status"></div>
       </section>
     </div>
-    <section class="history">
+    <section id="history" class="history" hidden>
       <h2>All PRs <span class="count" id="allCount">0</span></h2>
       <div id="all"></div>
     </section>
-    <footer>Public PRs only · Reported history stays in this browser</footer>
+    <footer>
+      <button id="sampleAgain" hidden>Try sample data</button>
+      Public PRs only · Reported history stays in this browser
+    </footer>
   </main>
 </body>
 </html>

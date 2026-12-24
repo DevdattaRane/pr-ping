@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanUsername, validDate, repositories, classify, readyToReport, message } from './logic.js'
+import { cleanUsername, validDate, repositories, classify, readyToReport, ownRepository, selectedPRs, organizerName, message } from './logic.js'
 
 const item = (id, fields = {}) => ({
   html_url: 'https://github.com/Team/app/pull/' + id,
@@ -52,11 +52,11 @@ test('only unreported merged and approved PRs are ready', () => {
 })
 
 test('singular message', () => {
-  assert.equal(message([prs[3]]), 'Hi! My SWoC PR has an update:\n- [Approved] Fix 4 (Team/app): https://github.com/Team/app/pull/4')
+  assert.equal(message([prs[3]]), 'Hi! My SWoC PR was approved:\nFix 4\nhttps://github.com/Team/app/pull/4')
 })
 
 test('plural message', () => {
-  assert.equal(message([prs[3], prs[0]]), 'Hi! My SWoC PRs have an update:\n- [Approved] Fix 4 (Team/app): https://github.com/Team/app/pull/4\n- [Merged] Fix 1 (Team/app): https://github.com/Team/app/pull/1')
+  assert.equal(message([prs[3], prs[0]]), 'Hi! My SWoC PRs have an update:\n\nApproved (1)\n• Fix 4\n  https://github.com/Team/app/pull/4\n\nMerged (1)\n• Fix 1\n  https://github.com/Team/app/pull/1')
 })
 
 test('empty results produce no message', () => {
@@ -90,11 +90,12 @@ test('malformed PR data fails the entire list', () => {
 
 test('a title cannot add another report line', () => {
   const [pr] = classify([item(1, { title: 'Fix\r\n- [Merged] fake' })], [item(1)], [])
-  assert.equal(message([pr]).split('\n').length, 2)
+  assert.equal(message([pr]), 'Hi! My SWoC PR was approved:\nFix - [Merged] fake\n' + pr.url)
 })
 
 // Minimal browser controls keep the actual page handlers testable without a DOM dependency.
 class Control {
+  disabled = false
   children = []
   dataset = {}
   value = ''
@@ -160,7 +161,7 @@ test('sample changes and copying never enter saved reports', async t => {
   })
   controls.sample.click()
   assert.equal(controls.allCount.textContent, '6')
-  controls.ready.children[0].querySelector('button').click()
+  controls.mark.click()
   assert.equal(saved.size, 0)
   assert.equal(calls.length, 0)
   controls.repos.value = 'TEAM/App'
@@ -173,9 +174,9 @@ test('sample changes and copying never enter saved reports', async t => {
   await controls.copy.click()
   assert.ok(controls.message.selected)
   assert.equal(saved.has('pr-ping:reported'), false)
-  controls.ready.querySelector('button').click()
-  controls.sample.click()
-  controls.ready.querySelector('button').click()
+  controls.mark.click()
+  controls.sampleAgain.click()
+  controls.mark.click()
   assert.deepEqual(JSON.parse(saved.get('pr-ping:reported')), [item(9).html_url])
   await submit()
   assert.equal(controls.readyCount.textContent, '0')
@@ -223,7 +224,7 @@ test('bad storage and failed writes leave reporting usable in memory', async t =
   controls.username.value = 'dev'
   await submit()
   assert.match(controls.notice.textContent, /newest 100.*incomplete/)
-  controls.ready.querySelector('button').click()
+  controls.mark.click()
   await submit()
   assert.equal(controls.emptyTitle.textContent, 'Nothing new to report')
   controls.all.querySelector('button').click()
@@ -237,28 +238,207 @@ test('edited text survives reporting the last PR and Undo until a fresh check or
   const { controls, submit } = await page(t, async () => ({
     ok: true, json: async () => ({ items: [item(1)] })
   }))
-  const { message: draft, ready, feedback, copy, sample } = controls
+  const { message: draft, feedback, copy, sampleAgain, warning } = controls
   await submit()
   const original = draft.value
   const edited = '  Hi organizers!\n\n' + original + '\nThanks!  '
   draft.value = edited
   draft.oninput()
-  ready.querySelector('button').click()
+  controls.mark.click()
   assert.equal(controls.readyCount.textContent, '0')
   assert.equal(draft.value, edited)
   assert.equal(draft.disabled, false)
   assert.equal(copy.disabled, false)
-  assert.match(feedback.textContent, /edited message was kept/)
+  assert.equal(warning.textContent, 'Your edits were kept, so this may not match the selected PRs.')
   feedback.querySelector('button').click()
   assert.equal(controls.readyCount.textContent, '1')
   assert.equal(draft.value, edited)
-  assert.match(feedback.textContent, /edited message was kept/)
+  assert.equal(warning.textContent, 'Your edits were kept, so this may not match the selected PRs.')
   await submit()
   assert.equal(draft.value, original)
   draft.value = edited
   draft.oninput()
-  sample.click()
+  sampleAgain.click()
   assert.match(draft.value, /^Hi! My SWoC PRs have/)
-  ready.querySelector('button').click()
-  assert.match(draft.value, /^Hi! My SWoC PR has/)
+  untick(controls.ready.children[1])
+  controls.mark.click()
+  controls.selectAll.checked = true
+  controls.selectAll.onchange()
+  assert.match(draft.value, /^Hi! My SWoC PR was merged:/)
+})
+
+test('selection keeps search order and generates only ticked PRs, including none', () => {
+  const ready = readyToReport(prs, new Set())
+  const unticked = new Set()
+  assert.deepEqual(selectedPRs(ready, unticked), [prs[0], prs[3]])
+  unticked.add(prs[0].url)
+  assert.equal(message(selectedPRs(ready, unticked)), message([prs[3]]))
+  unticked.add(prs[3].url)
+  assert.equal(message(selectedPRs(ready, unticked), 'Priya'), '')
+})
+
+test('optional organizer greeting handles whitespace, line breaks and length', () => {
+  assert.equal(message(prs, '  '), message(prs))
+  assert.match(message([prs[0], prs[3]], ' Priya '), /^Hi Priya! My SWoC PRs have an update:\n/)
+  assert.match(message([prs[0]], 'Priya\r\nR\u2028S\u2029T'), /^Hi Priya R S T! My SWoC PR was merged:\n/)
+  assert.equal(organizerName('A'.repeat(51)), 'A'.repeat(50))
+})
+
+function untick(row) {
+  const box = row.querySelector('input')
+  assert.equal(box.checked, true)
+  box.checked = false
+  box.onchange()
+}
+
+function type(control, value) {
+  control.value = value
+  control.oninput()
+}
+
+test('edited text survives selection and name changes until Reset uses both', async t => {
+  const { controls: c } = await page(t)
+  c.sample.click()
+  const original = c.message.value
+  const edit = '  Personal note\n' + original + '\n '
+  type(c.message, edit)
+  untick(c.ready.children[0])
+  assert.equal(c.message.value, edit)
+  assert.equal(c.mismatch.hidden, false)
+  assert.equal(c.selectAll.indeterminate, true)
+  type(c.organizer, 'Priya')
+  assert.equal(c.message.value, edit)
+  assert.equal(c.mark.textContent, 'Mark 1 as reported')
+  c.resetMessage.click()
+  assert.equal(c.message.value, 'Hi Priya! My SWoC PR was merged:\nFix keyboard navigation in the sidebar\nhttps://github.com/snowpack-club/web/pull/118')
+  assert.equal(c.mismatch.hidden, true)
+  c.selectAll.checked = false
+  c.selectAll.onchange()
+  assert.equal(c.message.value, '')
+  assert.equal(c.copy.disabled, true)
+  assert.equal(c.mark.disabled, true)
+  assert.equal(c.readyCount.textContent, '2')
+  assert.equal(c.all.querySelector('button'), undefined)
+  c.selectAll.checked = true
+  c.selectAll.onchange()
+  assert.equal(c.message.value, original.replace('Hi!', 'Hi Priya!'))
+})
+
+const threePRs = async () => ({ ok: true, json: async () => ({ items: [item(7), item(8), item(9)] }) })
+
+test('mark only selected PRs and undo the batch without ticking the skipped PR', async t => {
+  const { controls: c, submit, saved } = await page(t, threePRs)
+  await submit()
+  untick(c.ready.children[1])
+  assert.equal(c.mark.textContent, 'Mark 2 as reported')
+  const original = c.message.value
+  c.mark.click()
+  assert.deepEqual(JSON.parse(saved.get('pr-ping:reported')), [item(7).html_url, item(9).html_url])
+  assert.equal(c.readyCount.textContent, '1')
+  assert.equal(c.mark.disabled, true)
+  assert.equal(c.message.value, '')
+  assert.equal(c.ready.querySelector('input').checked, false)
+  c.feedback.querySelector('button').click()
+  assert.equal(c.readyCount.textContent, '3')
+  assert.equal(c.message.value, original)
+  assert.deepEqual(JSON.parse(saved.get('pr-ping:reported')), [])
+})
+
+test('bulk Undo stays available with the composer hidden and supports individual restores', async t => {
+  const { controls: c } = await page(t)
+  assert.equal(c.results.hidden, true)
+  assert.equal(c.welcome.hidden, false)
+  c.sample.click()
+  assert.equal(c.welcome.hidden, true)
+  assert.equal(c.sampleAgain.hidden, false)
+  c.mark.click()
+  assert.equal(c.composer.hidden, true)
+  assert.equal(c.history.hidden, false)
+  assert.equal(c.emptyTitle.textContent, 'Nothing new to report')
+  c.feedback.querySelector('button').click()
+  assert.equal(c.readyCount.textContent, '2')
+  c.mark.click()
+  c.all.querySelector('button').click()
+  assert.equal(c.readyCount.textContent, '1')
+  c.feedback.querySelector('button').click()
+  assert.equal(c.readyCount.textContent, '2')
+  assert.equal(c.feedback.querySelector('button'), undefined)
+})
+
+test('sample edits and reports never change saved names or history, even across runs', async t => {
+  const { controls: c, submit, saved } = await page(t, threePRs)
+  c.sample.click()
+  type(c.organizer, 'Trial')
+  c.mark.click()
+  assert.equal(saved.size, 0)
+  await submit()
+  assert.equal(c.organizer.value, '')
+  type(c.organizer, 'Priya')
+  assert.equal(JSON.parse(saved.get('pr-ping:organizer')), 'Priya')
+  const before = [...saved]
+  c.sampleAgain.click()
+  assert.equal(c.organizer.value, 'Priya')
+  type(c.organizer, 'Other')
+  c.mark.click()
+  c.sampleAgain.click()
+  assert.equal(c.mark.textContent, 'Mark 2 as reported')
+  assert.equal(c.organizer.value, 'Priya')
+  assert.deepEqual([...saved], before)
+  await submit()
+  assert.match(c.message.value, /^Hi Priya!/)
+})
+
+test('invalid filters open before searching and summary reflects the inputs', async t => {
+  let calls = 0
+  const { controls: c, submit } = await page(t, () => { calls++ })
+  type(c.repos, 'Team/app')
+  assert.match(c.filterSummary.textContent, /1 Oct 2026, Team\/app/)
+  type(c.repos, 'bad')
+  await submit()
+  assert.equal(c.filters.open, true)
+  assert.match(c.error.textContent, /owner\/repo/)
+  c.filters.open = false
+  type(c.since, '')
+  await submit()
+  assert.equal(c.filters.open, true)
+  assert.match(c.error.textContent, /valid Created since/)
+  assert.equal(calls, 0)
+})
+
+test('one merged PR has a title and link without a group or bullet', () => {
+  assert.equal(message([prs[0]], 'Priya'), 'Hi Priya! My SWoC PR was merged:\nFix 1\nhttps://github.com/Team/app/pull/1')
+})
+
+test('approved comes first, group order is stable and empty groups are omitted', () => {
+  const another = { ...prs[0], title: 'Fix 2', url: item(2).html_url }
+  const merged = 'Merged (2)\n• Fix 1\n  ' + prs[0].url + '\n\n• Fix 2\n  ' + another.url
+  const intro = 'Hi Priya! My SWoC PRs have an update:\n\n'
+  assert.equal(message([prs[0], another], 'Priya'), intro + merged)
+  assert.equal(message([prs[0], prs[3], another], 'Priya'),
+    intro + 'Approved (1)\n• Fix 4\n  ' + prs[3].url + '\n\n' + merged)
+})
+
+test('own repositories start unticked and remain selectable after a username field edit', async t => {
+  const own = item(1, { repository_url: 'https://api.github.com/repos/dEV-42/app', html_url: 'https://github.com/dEV-42/app/pull/1' })
+  const { controls: c, submit } = await page(t, async () => ({
+    ok: true, json: async () => ({ items: [own, item(4)] })
+  }))
+  assert.equal(ownRepository({ repo: 'Dev-420/app' }, 'Dev-42'), false)
+  await submit()
+  assert.equal(c.readyCount.textContent, '2')
+  const box = c.ready.querySelector('input')
+  assert.equal(box.checked, false)
+  assert.equal(c.selectAll.indeterminate, true)
+  assert.equal(c.message.value, message([prs[3]]))
+  c.username.value = 'Team'
+  box.checked = true
+  box.onchange()
+  assert.match(c.message.value, /Approved \(2\)/)
+  assert.ok(c.message.value.includes(own.html_url))
+  c.mark.click()
+  c.feedback.querySelector('button').click()
+  assert.equal(c.ready.querySelector('input').checked, true)
+  await submit()
+  assert.equal(c.ready.querySelector('input').checked, true)
+  assert.equal(c.ready.children[1].querySelector('input').checked, false)
 })

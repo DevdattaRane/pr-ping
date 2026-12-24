@@ -1,4 +1,4 @@
-import { githubUrl, cleanUsername, validDate, repositories, classify, readyToReport, message } from './logic.js'
+import { githubUrl, cleanUsername, validDate, repositories, classify, readyToReport, ownRepository, selectedPRs, organizerName, message } from './logic.js'
 import { sample } from './sample-data.js'
 
 const byId = id => document.getElementById(id)
@@ -10,6 +10,12 @@ const check = byId('check')
 const copy = byId('copy')
 const notice = byId('notice')
 const error = byId('error')
+const organizer = byId('organizer')
+const selectAll = byId('selectAll')
+const mark = byId('mark')
+const feedback = byId('feedback')
+const messageStatus = byId('messageStatus')
+const resetMessage = byId('resetMessage')
 
 function storageWarning() {
   byId('storage').textContent = 'Browser storage is unavailable or damaged. Changes may only last until you reload.'
@@ -47,6 +53,11 @@ since.value = settings.since ?? defaultDate
 
 const history = new Set(load('reported', [], urls => Array.isArray(urls) && urls.every(githubUrl)))
 const sampleHistory = new Set()
+const unticked = new Set()
+let checkedUsername = ''
+let savedName = organizerName(load('organizer', '', value => typeof value === 'string'))
+let ready = []
+let batch = []
 let prs = []
 let sampling = false
 let checked = false
@@ -91,64 +102,163 @@ function row(pr, inHistory, reported) {
   info.append(link, element('div', pr.repo, 'repo'))
   const badge = element('span', pr.status, 'badge')
   badge.dataset.status = pr.status
-  entry.append(badge, info)
-  if (inHistory) {
-    const date = element('time', new Date(pr.created + 'T00:00:00Z')
-      .toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }))
-    date.dateTime = pr.created
-    entry.append(date)
-  }
-  const done = reported.has(pr.url)
-  if (done || ['Approved', 'Merged'].includes(pr.status)) {
-    const action = element('div', '', 'report')
-    if (done) action.append(element('span', 'Reported'))
-    const button = element('button', done ? 'Undo' : 'Mark as reported')
-    button.setAttribute('aria-label', button.textContent + ' — ' + pr.title)
-    button.onclick = () => {
-      if (done) reported.delete(pr.url)
-      else reported.add(pr.url)
-      if (!sampling) save('reported', [...history])
-      render()
-      const feedback = byId('feedback')
-      feedback.textContent = done ? 'Report undone.' : 'Marked as reported.'
-      if (edited) feedback.textContent += ' Your edited message was kept.'
-      const target = [...byId('all').children].find(child => child.dataset.url === pr.url)
-      const toggle = target?.querySelector('button')
-      if (!done && (!inHistory || edited)) {
-        const undo = element('button', 'Undo')
-        undo.onclick = () => toggle.click()
-        feedback.append(undo)
-        undo.focus({ preventScroll: true })
-      } else {
-        toggle?.focus({ preventScroll: true })
-      }
+  if (!inHistory) {
+    if (ownRepository(pr, checkedUsername)) info.append(element('div', 'Your repository', 'repo'))
+    const label = element('label', '', 'pick')
+    const tick = document.createElement('input')
+    tick.type = 'checkbox'
+    tick.checked = !unticked.has(pr.url)
+    tick.setAttribute('aria-label', 'Include ' + pr.title + ' (' + pr.repo + ')')
+    tick.onchange = () => {
+      if (tick.checked) unticked.delete(pr.url)
+      else unticked.add(pr.url)
+      updateMessage()
     }
-    action.append(button)
+    label.append(tick)
+    entry.append(label, badge, info)
+    return entry
+  }
+
+  const date = element('time', new Date(pr.created + 'T00:00:00Z')
+    .toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }))
+  date.dateTime = pr.created
+  entry.append(badge, info, date)
+  if (reported.has(pr.url)) {
+    const action = element('div', '', 'report')
+    const undo = element('button', 'Undo')
+    undo.setAttribute('aria-label', 'Undo reporting ' + pr.title)
+    undo.onclick = () => restore([pr.url])
+    action.append(element('span', 'Reported'), undo)
     entry.append(action)
   }
-  entry.dataset.url = pr.url
   return entry
+}
+
+function resizeDraft(fromStart = false) {
+  if (!draft.clientWidth) return
+  const scrollTop = draft.scrollTop
+  draft.style.height = 'auto'
+  draft.style.height = draft.scrollHeight + 'px'
+  draft.scrollTop = fromStart ? 0 : scrollTop
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', () => resizeDraft())
+  const phone = window.matchMedia('(max-width: 760px)')
+  const actions = byId('actions')
+  function orderActions() {
+    const focused = document.activeElement
+    actions.prepend(phone.matches ? copy : mark)
+    if (focused === copy || focused === mark) focused.focus({ preventScroll: true })
+  }
+  orderActions()
+  phone.addEventListener('change', orderActions)
+}
+
+let copiedTimer
+function clearCopyFeedback() {
+  clearTimeout(copiedTimer)
+  copy.dataset.copied = 'false'
+  byId('copyLabel').textContent = 'Copy message'
+  messageStatus.dataset.success = 'false'
+  messageStatus.textContent = ''
+}
+
+function updateMessage() {
+  const selected = selectedPRs(ready, unticked)
+  const count = selected.length
+  selectAll.checked = count > 0 && count === ready.length
+  selectAll.indeterminate = count > 0 && count < ready.length
+  mark.textContent = 'Mark ' + count + ' as reported'
+  mark.disabled = !count
+  if (!edited) {
+    draft.value = message(selected, organizer.value)
+    draft.setSelectionRange?.(0, 0)
+    clearCopyFeedback()
+  }
+  resizeDraft(!edited)
+  copy.disabled = !draft.value.trim()
+  byId('mismatch').hidden = !edited
+  byId('warning').textContent = edited ? 'Your edits were kept, so this may not match the selected PRs.' : ''
+  byId('selectedCount').textContent = count + ' selected'
 }
 
 function render() {
   const reported = sampling ? sampleHistory : history
-  const ready = readyToReport(prs, reported)
+  ready = readyToReport(prs, reported)
+  byId('welcome').hidden = checked || check.disabled
+  byId('sampleAgain').hidden = !checked
+  byId('results').hidden = !checked
+  byId('history').hidden = !prs.length
+  byId('readyBox').hidden = !ready.length
+  byId('composer').hidden = !ready.length && !edited
   byId('readyCount').textContent = ready.length
   byId('allCount').textContent = prs.length
   byId('ready').replaceChildren(...ready.map(pr => row(pr, false, reported)))
   byId('empty').hidden = ready.length > 0
-  byId('emptyTitle').textContent = !checked ? 'Check your pull requests'
-    : prs.length ? 'Nothing new to report' : 'No PRs found'
-  byId('emptyHint').textContent = !checked ? 'Approved and merged PRs will appear here.'
-    : prs.length ? 'No unreported approvals or merges right now.' : 'Try an earlier date or remove the repository filter.'
-  if (!edited) {
-    draft.value = message(ready)
-    draft.disabled = copy.disabled = !ready.length
+  byId('emptyTitle').textContent = prs.length ? 'Nothing new to report' : 'No PRs found'
+  byId('emptyHint').textContent = prs.length ? 'No unreported approvals or merges right now.' : 'Try an earlier date or remove the repository filter.'
+  byId('all').replaceChildren(...prs.map(pr => row(pr, true, reported)))
+  updateMessage()
+}
+
+function updateReports(urls, reporting) {
+  const reported = sampling ? sampleHistory : history
+  for (const url of urls) {
+    if (reporting) reported.add(url)
+    else reported.delete(url)
+    unticked.delete(url)
   }
-  byId('feedback').textContent = ''
-  const all = byId('all')
-  all.replaceChildren(...prs.map(pr => row(pr, true, reported)))
-  if (!prs.length) all.append(element('p', checked ? 'No PRs match these filters.' : 'Your pull request history will appear here.'))
+  if (!sampling) save('reported', [...history])
+  render()
+  feedback.textContent = reporting ? 'Marked ' + urls.length + ' as reported.' : 'Restored ' + urls.length + '.'
+  if (batch.length) {
+    const undo = element('button', reporting ? 'Undo' : 'Undo remaining reports (' + batch.length + ')')
+    undo.setAttribute('aria-label', 'Undo reporting ' + batch.length + (batch.length === 1 ? ' PR' : ' PRs'))
+    undo.onclick = () => restore(batch)
+    feedback.append(undo)
+    if (reporting) undo.focus()
+  }
+  if (!reporting) focusResults()
+}
+
+function restore(urls) {
+  batch = batch.filter(url => !urls.includes(url))
+  updateReports(urls, false)
+}
+
+function focusResults() {
+  const target = ready.length ? selectAll : byId('emptyTitle')
+  target.focus()
+}
+
+mark.onclick = () => {
+  batch = selectedPRs(ready, unticked).map(pr => pr.url)
+  if (batch.length) updateReports(batch, true)
+}
+
+selectAll.onchange = () => {
+  unticked.clear()
+  if (!selectAll.checked) {
+    for (const pr of ready) unticked.add(pr.url)
+  }
+  render()
+}
+
+organizer.oninput = () => {
+  organizer.value = organizerName(organizer.value)
+  if (!sampling) {
+    savedName = organizer.value
+    save('organizer', savedName)
+  }
+  updateMessage()
+}
+
+resetMessage.onclick = () => {
+  edited = false
+  render()
+  if (ready.length) draft.focus()
+  else focusResults()
 }
 
 function reset(isSample) {
@@ -156,30 +266,59 @@ function reset(isSample) {
   sampling = isSample
   checked = isSample
   prs = isSample ? sample : []
+  unticked.clear()
+  checkedUsername = ''
+  sampleHistory.clear()
+  batch = []
+  organizer.value = savedName
+  feedback.textContent = ''
   error.textContent = ''
   notice.textContent = isSample ? 'Sample data · Changes here are temporary.' : ''
   render()
 }
 
-byId('sample').onclick = () => reset(true)
+function showSample() {
+  reset(true)
+  focusResults()
+}
+
+function summarizeFilters() {
+  const date = validDate(since.value)
+    ? new Date(since.value + 'T00:00:00Z').toLocaleDateString('en-GB', {
+        day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
+      })
+    : 'invalid date'
+  byId('filterSummary').textContent = ': since ' + date + ', ' + (repos.value.trim() || 'all repositories')
+}
+
+since.oninput = repos.oninput = summarizeFilters
+summarizeFilters()
+byId('sample').onclick = byId('sampleAgain').onclick = showSample
 document.querySelector('form').onsubmit = async event => {
   event.preventDefault()
   if (check.disabled) return
-  reset(false)
   let name, filters
+  let field = username
   try {
     name = cleanUsername(username.value)
+    field = since
     if (!validDate(since.value)) throw new Error('Enter a valid Created since date.')
+    field = repos
     filters = repositories(repos.value)
   } catch (issue) {
+    if (field !== username) byId('filters').open = true
     error.textContent = issue.message
+    field.focus()
     return
   }
   username.value = name
   save('settings', { name, since: since.value, repos: repos.value })
   const base = `type:pr author:${name} created:>=${since.value}`
-  check.disabled = byId('sample').disabled = true
+  check.disabled = true
+  reset(false)
+  summarizeFilters()
   notice.textContent = 'Checking pull requests on GitHub…'
+  notice.focus()
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 30000)
   try {
@@ -187,6 +326,10 @@ document.querySelector('form').onsubmit = async event => {
       .map(suffix => search(base + suffix, controller.signal)))
     const [all, approvals, changes] = responses
     prs = classify(all.items, approvals.items, changes.items, filters)
+    checkedUsername = name
+    for (const pr of prs) {
+      if (ownRepository(pr, name)) unticked.add(pr.url)
+    }
     checked = true
     const notes = [`Found ${prs.length} public ${prs.length === 1 ? 'PR' : 'PRs'} for @${name}.`]
     if (responses.some(r => r.total_count > 100)) notes.push('Only the newest 100 PRs were checked.')
@@ -201,23 +344,37 @@ document.querySelector('form').onsubmit = async event => {
   } finally {
     clearTimeout(timeout)
     controller.abort()
-    check.disabled = byId('sample').disabled = false
+    check.disabled = false
+    byId('welcome').hidden = checked
+    if (document.activeElement === notice) {
+      if (checked) focusResults()
+      else check.focus()
+    }
   }
 }
 
 draft.oninput = () => {
   edited = true
   copy.disabled = !draft.value.trim()
-  byId('feedback').textContent = ''
+  clearCopyFeedback()
+  resizeDraft()
 }
 copy.onclick = async () => {
+  const text = draft.value
+  clearCopyFeedback()
   try {
-    await navigator.clipboard.writeText(draft.value)
-    byId('feedback').textContent = 'Copied to clipboard.'
+    await navigator.clipboard.writeText(text)
+    if (draft.value !== text) return
+    copy.dataset.copied = 'true'
+    byId('copyLabel').textContent = 'Copied'
+    messageStatus.dataset.success = 'true'
+    messageStatus.textContent = 'Copied to clipboard.'
+    copiedTimer = setTimeout(clearCopyFeedback, 2000)
   } catch {
+    if (draft.value !== text) return
     draft.focus()
     draft.select()
-    byId('feedback').textContent = 'Text selected. Use your device’s Copy command.'
+    messageStatus.textContent = 'Text selected. Use your device’s Copy command.'
   }
 }
-render()
+reset(false)

@@ -63,9 +63,34 @@ export function readyToReport(prs, reported) {
   return prs.filter(pr => ['Approved', 'Merged'].includes(pr.status) && !reported.has(pr.url))
 }
 
-export function message(prs) {
+export function ownRepository(pr, username) {
+  return pr.repo.split('/')[0].toLowerCase() === username.toLowerCase()
+}
+
+export function selectedPRs(ready, unticked) {
+  return ready.filter(pr => !unticked.has(pr.url))
+}
+
+export function organizerName(value) {
+  return value.replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 50)
+}
+
+export function message(prs, organizer = '') {
+  const name = organizerName(organizer).trim()
   if (!prs.length) return ''
-  const intro = prs.length === 1 ? 'My SWoC PR has' : 'My SWoC PRs have'
-  const lines = prs.map(pr => `- [${pr.status}] ${pr.title.replace(/[\r\n\u2028\u2029]+/g, ' ')} (${pr.repo}): ${pr.url}`)
-  return [`Hi! ${intro} an update:`, ...lines].join('\n')
+  const greeting = `Hi${name ? ' ' + name : ''}!`
+  const title = pr => pr.title.replace(/[\r\n\u2028\u2029]+/g, ' ')
+  if (prs.length === 1) {
+    const [pr] = prs
+    return `${greeting} My SWoC PR was ${pr.status.toLowerCase()}:\n${title(pr)}\n${pr.url}`
+  }
+
+  const sections = [`${greeting} My SWoC PRs have an update:`]
+  for (const status of ['Approved', 'Merged']) {
+    const group = prs.filter(pr => pr.status === status)
+    if (!group.length) continue
+    const entries = group.map(pr => `• ${title(pr)}\n  ${pr.url}`)
+    sections.push(`${status} (${group.length})\n${entries.join('\n\n')}`)
+  }
+  return sections.join('\n\n')
 }

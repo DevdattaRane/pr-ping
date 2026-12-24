@@ -16,12 +16,14 @@ PR Ping follows your device theme until you use the sun or moon button in the he
 
 ## Report an update
 
-1. Enter your GitHub username. The date starts 90 days ago. Leave repositories blank for all repos or enter names like `org/docs, org/app`.
-2. Choose **Check PRs**. The browser saves your valid search settings. It sends the username and date to GitHub and filters repositories locally.
-3. Edit the message, choose **Copy**, then send it to your organizer. Copying leaves every PR unreported.
-4. Choose **Mark as reported** for each link you sent. Use **Undo** to restore it. The message updates automatically until you edit it. After that, both actions keep your exact text, even when no PRs remain. **Check PRs** and **Try sample data** start a fresh message.
+1. Enter your GitHub username. Open **Filters** to change the date (90 days ago by default) or limit the search to repositories like `org/docs, org/app`. Leave repositories blank to include them all.
+2. Choose **Check PRs**. The browser saves your valid settings, sends the username and date to GitHub and filters repositories locally.
+3. In **Ready to report**, PRs marked **Your repository** start unchecked. Tick them to include them. Other eligible PRs start checked. Untick any you want to leave for later, or use **Select all**. Unticking a PR does not report it.
+4. Optionally enter an organizer name in **To** (up to 50 characters). This browser remembers it. The draft updates with your selection and name until you edit it. **Reset message** replaces your edits with a fresh draft using the current name and selection.
+5. Review the links (approved PRs first, then merged), choose **Copy message**, and send the message yourself. Copying never marks PRs as reported.
+6. Check that the ticked PRs match what you sent, especially after manual edits. Choose **Mark 2 as reported** (the number reflects your selection). **Undo** restores the batch. Use **Undo** in **All PRs** to restore one PR.
 
-Sample reporting lasts only in memory. The app never sends messages or runs checks automatically.
+A new check or sample run starts a fresh selection and draft using the saved organizer name. Sample reports and names entered in sample mode are never saved. The app never sends messages or runs checks automatically.
 
 ## Limits
 
