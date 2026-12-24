@@ -1,8 +1,10 @@
 # PR Ping
 
+[![Tests](https://github.com/DevdattaRane/pr-ping/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/DevdattaRane/pr-ping/actions/workflows/test.yml)
+
 PR Ping helps Social Winter of Code (SWoC) contributors find approved or merged public pull requests, draft an update for organizers and remember which links they’ve reported.
 
-[Open PR Ping](https://devdattarane.github.io/pr-ping/) · [![Tests](https://github.com/DevdattaRane/pr-ping/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/DevdattaRane/pr-ping/actions/workflows/test.yml)
+**[Open PR Ping →](https://devdattarane.github.io/pr-ping/)**
 
 ![PR Ping showing sample pull requests and a message to organizers](docs/screenshot.png)
 
