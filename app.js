@@ -1,4 +1,9 @@
-import { githubUrl, cleanUsername, validDate, repositories, classify, readyToReport, ownRepository, selectedPRs, organizerName, message } from './logic.js'
+import {
+  githubUrl, cleanUsername, validDate, repositories, classify, readyToReport,
+  ownRepository, selectedPRs, organizerName, message, statusKey, validSnapshot,
+  compareStatuses, statusCounts, filterByStatus, openAge, pullRequestUrl,
+  checkBackupSize, importHistory
+} from './logic.js'
 import { sample } from './sample-data.js'
 
 const byId = id => document.getElementById(id)
@@ -16,6 +21,11 @@ const mark = byId('mark')
 const feedback = byId('feedback')
 const messageStatus = byId('messageStatus')
 const resetMessage = byId('resetMessage')
+const exportButton = byId('exportHistory')
+const importButton = byId('importHistory')
+const historyFile = byId('historyFile')
+const backupStatus = byId('backupStatus')
+const statusFilters = byId('statusFilters')
 
 function storageWarning() {
   byId('storage').textContent = 'Browser storage is unavailable or damaged. Changes may only last until you reload.'
@@ -51,7 +61,11 @@ username.value = settings.name ?? ''
 repos.value = settings.repos ?? ''
 since.value = settings.since ?? defaultDate
 
-const history = new Set(load('reported', [], urls => Array.isArray(urls) && urls.every(githubUrl)))
+const sampleUrls = new Set(sample.map(pr => pr.url.toLowerCase()))
+const savedReports = load('reported', [], Array.isArray)
+let history = new Set(savedReports.filter(url => pullRequestUrl(url) && !sampleUrls.has(url.toLowerCase())))
+const snapshots = new Map()
+let activeStatus = 'All'
 const sampleHistory = new Set()
 const unticked = new Set()
 let checkedUsername = ''
@@ -100,6 +114,7 @@ function row(pr, inHistory, reported) {
     link.rel = 'noopener noreferrer'
   }
   info.append(link, element('div', pr.repo, 'repo'))
+  if (pr.change) info.append(element('div', pr.change, 'change'))
   const badge = element('span', pr.status, 'badge')
   badge.dataset.status = pr.status
   if (!inHistory) {
@@ -122,6 +137,8 @@ function row(pr, inHistory, reported) {
   const date = element('time', new Date(pr.created + 'T00:00:00Z')
     .toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }))
   date.dateTime = pr.created
+  const age = openAge(pr, new Date().toISOString().slice(0, 10))
+  if (age) info.append(element('div', age, 'repo'))
   entry.append(badge, info, date)
   if (reported.has(pr.url)) {
     const action = element('div', '', 'report')
@@ -183,6 +200,30 @@ function updateMessage() {
   byId('selectedCount').textContent = count + ' selected'
 }
 
+function renderHistory() {
+  const reported = sampling ? sampleHistory : history
+  const visible = filterByStatus(prs, activeStatus)
+  byId('all').replaceChildren(...visible.map(pr => row(pr, true, reported)))
+  for (const button of statusFilters.children) {
+    button.setAttribute('aria-pressed', String(button.dataset.statusFilter === activeStatus))
+  }
+}
+
+function buildStatusFilters() {
+  const buttons = []
+  for (const [status, count] of statusCounts(prs)) {
+    const button = element('button', status + ' ' + count)
+    button.dataset.statusFilter = status
+    button.setAttribute('aria-controls', 'all')
+    button.onclick = () => {
+      activeStatus = status
+      renderHistory()
+    }
+    buttons.push(button)
+  }
+  statusFilters.replaceChildren(...buttons)
+}
+
 function render() {
   const reported = sampling ? sampleHistory : history
   ready = readyToReport(prs, reported)
@@ -198,7 +239,7 @@ function render() {
   byId('empty').hidden = ready.length > 0
   byId('emptyTitle').textContent = prs.length ? 'Nothing new to report' : 'No PRs found'
   byId('emptyHint').textContent = prs.length ? 'No unreported approvals or merges right now.' : 'Try an earlier date or remove the repository filter.'
-  byId('all').replaceChildren(...prs.map(pr => row(pr, true, reported)))
+  renderHistory()
   updateMessage()
 }
 
@@ -266,6 +307,10 @@ function reset(isSample) {
   sampling = isSample
   checked = isSample
   prs = isSample ? sample : []
+  activeStatus = 'All'
+  buildStatusFilters()
+  exportButton.disabled = importButton.disabled = isSample
+  backupStatus.textContent = ''
   unticked.clear()
   checkedUsername = ''
   sampleHistory.clear()
@@ -325,7 +370,12 @@ document.querySelector('form').onsubmit = async event => {
     const responses = await Promise.all(['', ' review:approved', ' review:changes_requested']
       .map(suffix => search(base + suffix, controller.signal)))
     const [all, approvals, changes] = responses
-    prs = classify(all.items, approvals.items, changes.items, filters)
+    const matches = classify(all.items, approvals.items, changes.items, filters)
+    const key = statusKey(name)
+    const previous = snapshots.get(key) ?? load(key, null, validSnapshot)
+    const { results, snapshot } = compareStatuses(matches, previous)
+    prs = results
+    buildStatusFilters()
     checkedUsername = name
     for (const pr of prs) {
       if (ownRepository(pr, name)) unticked.add(pr.url)
@@ -336,6 +386,8 @@ document.querySelector('form').onsubmit = async event => {
     if (responses.some(r => r.incomplete_results)) notes.push('GitHub results may be incomplete.')
     notice.textContent = notes.join(' ')
     render()
+    snapshots.set(key, snapshot)
+    save(key, snapshot)
   } catch (issue) {
     reset(false)
     error.textContent = issue.name === 'AbortError' ? 'GitHub took too long to respond. Try again later.'
@@ -350,6 +402,43 @@ document.querySelector('form').onsubmit = async event => {
       if (checked) focusResults()
       else check.focus()
     }
+  }
+}
+
+exportButton.onclick = () => {
+  if (sampling) return
+  const reported = [...history].filter(url => !sampleUrls.has(url.toLowerCase()))
+  const data = JSON.stringify({ version: 1, reported })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }))
+  link.download = 'pr-ping-history.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+importButton.onclick = () => {
+  if (!sampling) historyFile.click()
+}
+
+historyFile.onchange = async () => {
+  const file = historyFile.files[0]
+  historyFile.value = ''
+  if (!file || sampling) return
+  try {
+    checkBackupSize(file.size)
+    const text = await file.text()
+    if (sampling) return
+    const { merged, added } = importHistory(text, history, sampleUrls)
+    if (added) {
+      const affectsReady = ready.some(pr => merged.has(pr.url))
+      history = merged
+      save('reported', [...history])
+      if (affectsReady) render()
+      else renderHistory()
+    }
+    backupStatus.textContent = `Added ${added} reported ${added === 1 ? 'link' : 'links'}.`
+  } catch (issue) {
+    backupStatus.textContent = issue.message || 'Could not read this history file.'
   }
 }
 

@@ -188,3 +188,11 @@ a:hover, a:focus-visible { color: var(--link) }
   form { column-gap: 8px }
   #check { padding-inline: 10px }
 }
+
+#statusFilters, .backup { display: flex; flex-wrap: wrap; gap: 6px }
+#statusFilters { padding: 10px 12px; border-bottom: 1px solid var(--border) }
+#statusFilters button, .backup button { font-size: 13px; padding-inline: 10px }
+#statusFilters [aria-pressed="true"] { border-color: var(--link); color: var(--link); background: var(--page); font-weight: 600 }
+.change { font-size: 12px; color: var(--link); margin-top: 2px }
+.backup { justify-content: center }
+#backupStatus:not(:empty) { flex-basis: 100%; font-size: 13px; color: var(--text) }

@@ -6,6 +6,10 @@
   <meta name="color-scheme" content="light dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.github.com; form-action 'none'; base-uri 'none'">
   <title>PR Ping · SWoC</title>
+  <meta name="description" content="Find approved and merged public GitHub pull requests, draft an update for SWoC organizers and track the links you’ve reported.">
+  <meta property="og:title" content="PR Ping · SWoC">
+  <meta property="og:description" content="Find approved and merged public GitHub pull requests, draft an update for SWoC organizers and track the links you’ve reported.">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <script src="./theme.js"></script>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
@@ -103,11 +107,18 @@
     </div>
     <section id="history" class="history" hidden>
       <h2>All PRs <span class="count" id="allCount">0</span></h2>
+      <div id="statusFilters" role="group" aria-label="Filter All PRs by status"></div>
       <div id="all"></div>
     </section>
     <footer>
       <button id="sampleAgain" hidden>Try sample data</button>
-      Public PRs only · Reported history stays in this browser
+      <div class="backup">
+        <button id="exportHistory">Export history</button>
+        <button id="importHistory">Import history</button>
+        <input id="historyFile" type="file" accept=".json,application/json" aria-label="Choose a PR Ping history file" hidden>
+      </div>
+      <span>Public PRs only · Reports are stored in this browser</span>
+      <div id="backupStatus" role="status"></div>
     </footer>
   </main>
 </body>

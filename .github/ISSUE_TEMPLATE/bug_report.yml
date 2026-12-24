@@ -1,0 +1,38 @@
+name: Bug report
+description: Describe a problem you encountered in PR Ping.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please omit private messages, credentials and personal details. If possible, reproduce the problem with **Try sample data**.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include whether you used sample data or a GitHub search and which controls you used.
+      placeholder: |
+        1. Choose Try sample data.
+        2. Untick the merged PR.
+        3. Edit the draft and select the PR again.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include the exact error message if there was one.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
+      placeholder: Firefox on Windows 11
+    validations:
+      required: true

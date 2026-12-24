@@ -39,7 +39,7 @@ export function githubUrl(url) {
 }
 
 function checkedUrl(item) {
-  if (!githubUrl(item?.html_url)) throw new Error('GitHub returned an invalid PR link. Try again later.')
+  if (!pullRequestUrl(item?.html_url)) throw new Error('GitHub returned an invalid PR link. Try again later.')
   return item.html_url
 }
 
@@ -93,4 +93,74 @@ export function message(prs, organizer = '') {
     sections.push(`${status} (${group.length})\n${entries.join('\n\n')}`)
   }
   return sections.join('\n\n')
+}
+
+const statuses = ['Approved', 'Merged', 'Changes requested', 'Waiting for review', 'Draft', 'Closed']
+
+export function statusKey(username) {
+  return 'statuses:' + username.toLowerCase()
+}
+
+export function validSnapshot(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.entries(value).every(([url, state]) => pullRequestUrl(url) && statuses.includes(state))
+}
+
+export function compareStatuses(prs, previous) {
+  const snapshot = { ...previous }
+  const results = prs.map(pr => {
+    const old = previous?.[pr.url]
+    snapshot[pr.url] = pr.status
+    if (!previous || old === pr.status) return pr
+    return { ...pr, change: old ? 'Changed from ' + old : 'New' }
+  })
+  return { results, snapshot }
+}
+
+export function statusCounts(prs) {
+  const counts = new Map([['All', prs.length]])
+  for (const status of statuses) {
+    const count = prs.filter(pr => pr.status === status).length
+    if (count) counts.set(status, count)
+  }
+  return counts
+}
+
+export function filterByStatus(prs, status) {
+  return status === 'All' ? prs : prs.filter(pr => pr.status === status)
+}
+
+export function openAge(pr, today) {
+  if (!['Waiting for review', 'Changes requested'].includes(pr.status)) return ''
+  const days = Math.max(0, (Date.parse(today) - Date.parse(pr.created)) / 86400000)
+  return `Open for ${days} ${days === 1 ? 'day' : 'days'}`
+}
+
+export function pullRequestUrl(url) {
+  if (typeof url !== 'string') return false
+  const match = /^https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9_.-]{1,100})\/pull\/[1-9][0-9]*$/.exec(url)
+  return !!match && !/^-|--|-$/.test(match[1]) && !['.', '..'].includes(match[2])
+}
+
+export function checkBackupSize(size) {
+  if (size > 1_000_000) throw new Error('Choose a history file of 1 MB or less.')
+}
+
+export function importHistory(text, current, sampleUrls = new Set()) {
+  checkBackupSize(new TextEncoder().encode(text).length)
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new Error('Invalid JSON. Choose a PR Ping history file.')
+  }
+  if (data?.version !== 1) throw new Error('Unsupported history version. Use version 1.')
+  if (!Array.isArray(data.reported) || Object.keys(data).length !== 2) {
+    throw new Error('Invalid history format. Expected version and reported links only.')
+  }
+  if (!data.reported.every(url => pullRequestUrl(url) && !sampleUrls.has(url.toLowerCase()))) {
+    throw new Error('History must contain only GitHub pull request links, without sample data.')
+  }
+  const merged = new Set([...current, ...data.reported])
+  return { merged, added: merged.size - current.size }
 }

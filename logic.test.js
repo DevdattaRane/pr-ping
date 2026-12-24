@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanUsername, validDate, repositories, classify, readyToReport, ownRepository, selectedPRs, organizerName, message } from './logic.js'
+import { sample } from './sample-data.js'
+import {
+  cleanUsername, validDate, repositories, classify, readyToReport, ownRepository,
+  selectedPRs, organizerName, message, statusKey, validSnapshot, compareStatuses,
+  statusCounts, filterByStatus,
+  openAge, importHistory, pullRequestUrl
+} from './logic.js'
 
 const item = (id, fields = {}) => ({
   html_url: 'https://github.com/Team/app/pull/' + id,
@@ -103,7 +109,7 @@ class Control {
   get textContent() { return this.text }
   append(...nodes) { this.children.push(...nodes) }
   replaceChildren(...nodes) { this.children = nodes }
-  setAttribute() {}
+  setAttribute(name, value) { this[name] = value }
   focus() {}
   select() { this.selected = true }
   click() { return this.onclick() }
@@ -441,4 +447,244 @@ test('own repositories start unticked and remain selectable after a username fie
   await submit()
   assert.equal(c.ready.querySelector('input').checked, true)
   assert.equal(c.ready.children[1].querySelector('input').checked, false)
+})
+
+test('first check has no labels, then new, changed and unchanged PRs are distinct', () => {
+  const first = compareStatuses([prs[0], prs[5]], null)
+  assert.deepEqual(first.results, [prs[0], prs[5]])
+  const next = compareStatuses([prs[0], { ...prs[5], status: 'Approved' }, prs[4]], first.snapshot)
+  assert.deepEqual(next.results.map(pr => pr.change), [undefined, 'Changed from Waiting for review', 'New'])
+  assert.equal(first.snapshot[prs[5].url], 'Waiting for review')
+  assert.equal(next.snapshot[prs[5].url], 'Approved')
+  assert.equal(compareStatuses([prs[0]], {}).results[0].change, 'New')
+})
+
+test('narrower searches preserve statuses for hidden PRs', () => {
+  const first = compareStatuses(prs, null)
+  const narrow = compareStatuses([prs[0]], first.snapshot)
+  const empty = compareStatuses([], narrow.snapshot)
+  assert.deepEqual(empty.snapshot, first.snapshot)
+  assert.deepEqual(compareStatuses(prs, empty.snapshot).results, prs)
+})
+
+test('saved status maps reject malformed or untrusted data', () => {
+  assert.ok(validSnapshot({ [prs[1].url]: 'Closed' }))
+  for (const value of [null, [], 'text', { bad: 'Draft' }, { [prs[1].url]: '<img>' }]) {
+    assert.equal(validSnapshot(value), false)
+  }
+})
+
+function rowChange(row) {
+  return row.children.find(node => node.className === 'info').children.find(node => node.className === 'change')?.textContent
+}
+
+test('successful checks isolate users, ignore username case and retain filtered repositories', async t => {
+  let approved = false
+  const { controls: c, submit, saved } = await page(t, async url => {
+    const query = new URL(url).searchParams.get('q')
+    const include = !query.includes('review:') || (approved && query.includes('review:approved'))
+    return { ok: true, json: async () => ({ items: include ? [item(1)] : [] }) }
+  })
+  await submit()
+  assert.equal(rowChange(c.all.children[0]), undefined)
+  approved = true
+  c.username.value = 'Another'
+  await submit()
+  assert.equal(rowChange(c.all.children[0]), undefined)
+  c.username.value = 'DEV-42'
+  c.repos.value = 'other/repo'
+  await submit()
+  assert.equal(JSON.parse(saved.get('pr-ping:' + statusKey('Dev-42')))[item(1).html_url], 'Waiting for review')
+  c.repos.value = ''
+  await submit()
+  assert.equal(rowChange(c.all.children[0]), 'Changed from Waiting for review')
+  assert.equal(rowChange(c.ready.children[0]), 'Changed from Waiting for review')
+  await submit()
+  assert.equal(rowChange(c.all.children[0]), undefined)
+})
+
+test('a failed check cannot advance a saved comparison', async t => {
+  let fail = false
+  const { saved, submit } = await page(t, async url => {
+    if (fail && url.includes('approved')) return { status: 500 }
+    return { ok: true, json: async () => ({ items: fail ? [item(8)] : [item(7)] }) }
+  })
+  await submit()
+  const key = 'pr-ping:' + statusKey('dev-42')
+  const before = saved.get(key)
+  assert.ok(before)
+  fail = true
+  await submit()
+  assert.equal(saved.get(key), before)
+})
+
+test('status counts include only present statuses and filters preserve order', () => {
+  const list = [prs[3], prs[1], { ...prs[3], url: item(7).html_url }]
+  assert.deepEqual([...statusCounts(list)], [['All', 3], ['Approved', 2], ['Closed', 1]])
+  assert.deepEqual(filterByStatus(list, 'Approved'), [list[0], list[2]])
+  assert.deepEqual(filterByStatus(list, 'All'), list)
+  assert.deepEqual(filterByStatus(list, 'Draft'), [])
+  assert.deepEqual([...statusCounts([])], [['All', 0]])
+})
+
+test('status buttons only change All PRs and reset with a new check', async t => {
+  const { controls: c, submit } = await page(t, threePRs)
+  c.sample.click()
+  const buttons = c.statusFilters.children
+  assert.equal(buttons.length, 7)
+  const filter = buttons.find(button => button.textContent === 'Changes requested 1')
+  const draft = c.message.value
+  filter.click()
+  assert.equal(filter['aria-pressed'], 'true')
+  assert.equal(buttons[0]['aria-pressed'], 'false')
+  assert.equal(c.all.children.length, 1)
+  assert.equal(c.ready.children.length, 2)
+  assert.equal(c.message.value, draft)
+  assert.equal(c.mark.textContent, 'Mark 2 as reported')
+  await submit()
+  assert.equal(c.statusFilters.children[0]['aria-pressed'], 'true')
+  assert.equal(c.all.children.length, 3)
+})
+
+test('PR age counts UTC calendar days only for the two open review states', () => {
+  assert.equal(openAge(prs[4], '2026-10-20'), 'Open for 0 days')
+  assert.equal(openAge(prs[5], '2026-10-21'), 'Open for 1 day')
+  assert.equal(openAge(prs[4], '2026-11-01'), 'Open for 12 days')
+  assert.equal(openAge(prs[5], '2026-10-10'), 'Open for 0 days')
+  for (const pr of prs.slice(0, 4)) assert.equal(openAge(pr, '2026-11-01'), '')
+})
+
+const backup = reported => JSON.stringify({ version: 1, reported })
+const examples = new Set(sample.map(pr => pr.url))
+
+test('valid import merges duplicate links without removing existing reports', () => {
+  const current = new Set([prs[0].url, prs[2].url])
+  const text = backup([prs[0].url, prs[1].url, prs[1].url])
+  const { merged, added } = importHistory(text, current, examples)
+  assert.equal(added, 1)
+  assert.deepEqual([...merged], [...current, prs[1].url])
+  assert.equal(importHistory(text, merged, examples).added, 0)
+  assert.equal(current.size, 2)
+})
+
+test('history links require an exact GitHub pull request URL', () => {
+  assert.ok(pullRequestUrl('https://github.com/Example-org/a.b_c-1/pull/42'))
+  for (const bad of [null, 42, {}, 'javascript:alert(1)', 'https://github.com.evil.test/a/b/pull/1',
+    'http://github.com/a/b/pull/1', 'https://github.com/a/b/issues/1', 'https://github.com/a/b/pull/0',
+    'https://github.com/a/b/pull/2/files', 'https://github.com/a/../pull/2', 'https://github.com/a/b/pull/2?x']) {
+    assert.equal(pullRequestUrl(bad), false)
+  }
+})
+
+for (const [reason, text, expected] of [
+  ['oversized file', ' '.repeat(1_000_001), /1 MB/],
+  ['invalid JSON', '{', /JSON/],
+  ['unknown version', '{"version":2,"reported":[]}', /version/],
+  ['invalid structure', '{"version":1,"reported":{}}', /format/],
+  ['invalid PR link', backup([prs[1].url, 'https://github.com/a/b/issues/1']), /pull request/],
+  ['sample PR', backup([sample[0].url]), /sample/]
+]) {
+  test('import rejects ' + reason + ' without changing saved history', async t => {
+    const { controls: c, saved, submit } = await page(t, threePRs)
+    await submit()
+    c.mark.click()
+    const before = [...saved]
+    let read = false
+    c.historyFile.files = [{ size: text.length, text: async () => { read = true; return text } }]
+    await c.historyFile.onchange()
+    assert.match(c.backupStatus.textContent, expected)
+    assert.deepEqual([...saved], before)
+    if (reason === 'oversized file') assert.equal(read, false)
+    c.feedback.querySelector('button').click()
+    assert.deepEqual(JSON.parse(saved.get('pr-ping:reported')), [])
+  })
+}
+
+test('import updates ready PRs, preserves edits and counts only new links', async t => {
+  const { controls: c, submit, saved } = await page(t, threePRs)
+  await submit()
+  type(c.message, 'Personal edits')
+  const url = item(8).html_url
+  c.historyFile.files = [new Blob([backup([url, url])])]
+  await c.historyFile.onchange()
+  assert.equal(c.backupStatus.textContent, 'Added 1 reported link.')
+  assert.equal(c.readyCount.textContent, '2')
+  assert.equal(c.message.value, 'Personal edits')
+  assert.deepEqual(JSON.parse(saved.get('pr-ping:reported')), [url])
+  await c.historyFile.onchange()
+  assert.equal(c.backupStatus.textContent, 'Added 0 reported links.')
+})
+
+test('sample runs disable backups and never update comparisons or saved reports', async t => {
+  const { controls: c, saved, submit } = await page(t, threePRs)
+  await submit()
+  const before = [...saved]
+  c.sampleAgain.click()
+  assert.equal(c.exportHistory.disabled, true)
+  assert.equal(c.importHistory.disabled, true)
+  assert.ok(c.all.children.every(row => !rowChange(row)))
+  c.historyFile.files = [new Blob([backup([prs[0].url])])]
+  await c.historyFile.onchange()
+  c.mark.click()
+  c.exportHistory.click()
+  assert.deepEqual([...saved], before)
+  await submit()
+  assert.equal(c.exportHistory.disabled, false)
+  assert.equal(c.importHistory.disabled, false)
+})
+
+test('blocked storage retains comparisons and imported reports for the session', async t => {
+  let count = 1
+  const { controls: c, submit } = await page(t, async () => ({
+    ok: true, json: async () => ({ items: [item(count)] })
+  }))
+  localStorage.getItem = localStorage.setItem = () => { throw new Error('blocked') }
+  await submit()
+  count = 2
+  await submit()
+  assert.equal(rowChange(c.all.children[0]), 'New')
+  c.historyFile.files = [new Blob([backup([item(2).html_url])])]
+  await c.historyFile.onchange()
+  await submit()
+  assert.equal(c.readyCount.textContent, '0')
+})
+
+test('export downloads only version and reported links and round-trips into empty history', async t => {
+  const { controls: c, submit } = await page(t, threePRs)
+  await submit()
+  type(c.organizer, 'Private name')
+  type(c.message, 'Private draft')
+  untick(c.ready.children[2])
+  c.mark.click()
+  let download
+  const create = document.createElement
+  document.createElement = tag => {
+    const element = create(tag)
+    if (tag === 'a') element.onclick = () => { download = element }
+    return element
+  }
+  let blob
+  t.mock.method(URL, 'createObjectURL', data => { blob = data; return 'blob:test' })
+  c.exportHistory.click()
+  assert.equal(download.download, 'pr-ping-history.json')
+  assert.equal(download.href, 'blob:test')
+  assert.equal(blob.type, 'application/json')
+  const text = await blob.text()
+  const expected = [item(7).html_url, item(8).html_url]
+  assert.deepEqual(JSON.parse(text), { version: 1, reported: expected })
+  assert.deepEqual(importHistory(text, new Set(), examples).merged, new Set(expected))
+})
+
+test('saved status comparisons survive reloading the page', async t => {
+  let approved = false
+  const { controls: c, submit } = await page(t, async url => ({
+    ok: true, json: async () => ({
+      items: !url.includes('review') || (approved && url.includes('approved')) ? [item(4)] : []
+    })
+  }))
+  await submit()
+  approved = true
+  await import('./app.js?reload-statuses')
+  await submit()
+  assert.equal(rowChange(c.all.children[0]), 'Changed from Waiting for review')
 })
